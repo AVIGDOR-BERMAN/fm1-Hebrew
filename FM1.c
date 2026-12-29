@@ -265,12 +265,12 @@ static int clamp_i(int v, int lo, int hi) { if (v < lo) return lo; if (v > hi) r
 
 static void draw_knobs_dividers(void) {
     const theme_t *th = T();
-    fill(0, 152, SCR_W, 1, th->div);
+    fill(0, 179, SCR_W, 1, th->div);
 }
 
 static void draw_wick_ctrl(int idx, const char *he, const char *en, const char *v_he, const char *v_en, int pct) {
     const theme_t *th = T();
-    int bx = idx * 60 + 2, by = 157;
+    int bx = idx * 60 + 2, by = 184;
     fill(bx, by, 56, 56, th->bg);
     draw_center_sz(bx + 28, by + 5, he, en, th->dim, 1);
     draw_center_sz(bx + 28, by + 24, v_he, v_en, th->fg, 1);
