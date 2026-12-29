@@ -310,8 +310,12 @@ typedef struct {
     step_ev_t steps[NUM_TRACKS][NUM_STEPS];
 } song_rec_t;
 
+/* set_step() accesses this object, so its declaration must come first. */
+static song_rec_t cur_song;
+
 static int step_len(step_ev_t ev) { int l = (int)(ev.pack & 7u); return (l < 1) ? 1 : ((l > 4) ? 4 : l); }
 static void set_step(int t, int s, uint8_t note, uint8_t len) {
+    if (t < 0 || t >= NUM_TRACKS || s < 0 || s >= NUM_STEPS) return;
     cur_song.steps[t][s].note = note;
     cur_song.steps[t][s].pack = (uint8_t)((25u << 3) | (clamp_i((int)len, 1, 4) & 7u));
 }
@@ -357,7 +361,6 @@ static uint8_t track_gate_left[NUM_TRACKS];
 static uint32_t v_seq = 1;
 
 static patch_t track_patches[NUM_TRACKS];
-static song_rec_t cur_song;
 
 static volatile int fx_chorus = 35, fx_dly_mix = 30, fx_dly_time = 52, fx_dly_fb = 42, fx_reverb = 28;
 
@@ -371,6 +374,8 @@ static int dly_w = 0;
 static float dly_lp_l = 0.0f, dly_lp_r = 0.0f;
 static int16_t rev_l[REV_LEN], rev_r[REV_LEN];
 static int rev_w = 0;
+static uint8_t fx_clear_active = 0;
+static uint32_t fx_clear_pos = 0;
 
 static volatile int32_t scope_buf[112];
 static volatile uint32_t scope_seq = 0;
@@ -384,15 +389,17 @@ static volatile uint32_t boot_audio_samples = 0;
 
 static const float fm_ratio_vals[6] = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 7.0f };
 
-#define NQ 64u
+#define NQ 256u
 static uint32_t nq_buf[NQ];
-static volatile uint32_t nq_w = 0, nq_r = 0;
+static volatile uint32_t nq_w = 0, nq_r = 0, nq_overflow = 0;
 
 static void push_ev(uint8_t type, uint8_t trk, uint8_t note) {
     uint32_t w = nq_w;
     if ((uint32_t)(w - nq_r) < NQ) {
         nq_buf[w & (NQ - 1u)] = ((uint32_t)type << 16) | ((uint32_t)trk << 8) | (uint32_t)note;
         nq_w = w + 1u;
+    } else {
+        nq_overflow = 1u;
     }
 }
 
@@ -447,13 +454,84 @@ static const preset_rec_t factory_presets[8] = {
 };
 
 #define MAX_SAVED_PRESETS 24
-#define MAX_SAVED_SONGS   16
-#define FLASH_TOTAL_BYTES (16 * 3840)
+#define MAX_SAVED_SONGS   15 /* store slot 15 is reserved for the preset bank */
+#define FLASH_TOTAL_BYTES ((int)FM1_STORE_SLOTS * (int)FM1_STORE_MAX)
+#define NER_STORE_MAGIC 0x4E455231u
+#define NER_STORE_VERSION 1u
+#define NER_PRESET_STORE_SLOT 15u
 
 static preset_rec_t saved_presets[MAX_SAVED_PRESETS];
 static uint8_t saved_preset_used[MAX_SAVED_PRESETS];
 static song_rec_t saved_songs[MAX_SAVED_SONGS];
 static uint8_t saved_song_used[MAX_SAVED_SONGS];
+static int storage_error = 0;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    preset_rec_t presets[MAX_SAVED_PRESETS];
+    uint8_t used[MAX_SAVED_PRESETS];
+} ner_preset_store_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    song_rec_t song;
+} ner_song_store_t;
+
+static void load_persistent_data(void) {
+    ner_preset_store_t preset_data;
+    int n = fm1_store_load(NER_PRESET_STORE_SLOT, &preset_data, (uint32_t)sizeof(preset_data));
+    if (n == (int)sizeof(preset_data) &&
+        preset_data.magic == NER_STORE_MAGIC &&
+        preset_data.version == NER_STORE_VERSION) {
+        memcpy(saved_presets, preset_data.presets, sizeof(saved_presets));
+        memcpy(saved_preset_used, preset_data.used, sizeof(saved_preset_used));
+        for (int i = 0; i < MAX_SAVED_PRESETS; i++) saved_preset_used[i] = saved_preset_used[i] ? 1u : 0u;
+    }
+
+    for (int i = 0; i < MAX_SAVED_SONGS; i++) {
+        ner_song_store_t song_data;
+        n = fm1_store_load((uint32_t)i, &song_data, (uint32_t)sizeof(song_data));
+        if (n == (int)sizeof(song_data) &&
+            song_data.magic == NER_STORE_MAGIC &&
+            song_data.version == NER_STORE_VERSION &&
+            song_data.song.bpm >= 30u && song_data.song.bpm <= 240u &&
+            song_data.song.swing <= 60u) {
+            saved_songs[i] = song_data.song;
+            saved_song_used[i] = 1u;
+        }
+    }
+
+    if (saved_song_used[0]) {
+        cur_song = saved_songs[0];
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            uint8_t pi = cur_song.track_preset[t];
+            if (pi < MAX_SAVED_PRESETS && saved_preset_used[pi]) track_patches[t] = saved_presets[pi].p;
+        }
+    }
+}
+
+static int persist_song_slot(int slot) {
+    ner_song_store_t data;
+    data.magic = NER_STORE_MAGIC;
+    data.version = NER_STORE_VERSION;
+    data.reserved = 0;
+    data.song = saved_songs[slot];
+    return fm1_store_save((uint32_t)slot, &data, (uint32_t)sizeof(data));
+}
+
+static int persist_preset_bank(void) {
+    ner_preset_store_t data;
+    data.magic = NER_STORE_MAGIC;
+    data.version = NER_STORE_VERSION;
+    data.reserved = 0;
+    memcpy(data.presets, saved_presets, sizeof(saved_presets));
+    memcpy(data.used, saved_preset_used, sizeof(saved_preset_used));
+    return fm1_store_save(NER_PRESET_STORE_SLOT, &data, (uint32_t)sizeof(data));
+}
 
 static void init_demo_song(void) {
     memset(&cur_song, 0, sizeof(cur_song));
@@ -490,6 +568,7 @@ void setup(void) {
     init_demo_song();
     saved_songs[0] = cur_song;
     saved_song_used[0] = 1;
+    load_persistent_data();
 }
 
 static int fold_note_to_key(int midi_note, int oct) {
@@ -539,6 +618,17 @@ void audio(int32_t *out, int frames) {
         }
     } else seq_acc = 0.0f;
 
+    if (nq_overflow) {
+        /* A full queue can lose a note-off. Stop all active voices safely. */
+        for (int i = 0; i < MAX_VOICES; i++)
+            if (voices[i].active) { voices[i].stage = E_REL; voices[i].fast_kill = 1; }
+        for (int d = 0; d < MAX_DRUMS; d++)
+            if (drums[d].active) drums[d].fast_kill = 1;
+        for (int t = 0; t < NUM_TRACKS; t++) track_gate_left[t] = 0;
+        nq_r = nq_w;
+        nq_overflow = 0u;
+    }
+
     while (nq_r != nq_w) {
         uint32_t ev = nq_buf[nq_r & (NQ - 1u)]; nq_r++;
         uint8_t tp = (uint8_t)(ev >> 16), trk = (uint8_t)((ev >> 8) & 0xFFu), nt = (uint8_t)(ev & 0x7Fu);
@@ -546,8 +636,11 @@ void audio(int32_t *out, int frames) {
             for (int i = 0; i < MAX_VOICES; i++) if (voices[i].active) { voices[i].stage = E_REL; voices[i].fast_kill = 1; }
             for (int d = 0; d < MAX_DRUMS; d++) if (drums[d].active) drums[d].fast_kill = 1;
             for (int t = 0; t < NUM_TRACKS; t++) track_gate_left[t] = 0;
-            memset(dly_l, 0, sizeof(dly_l)); memset(dly_r, 0, sizeof(dly_r));
-            memset(rev_l, 0, sizeof(rev_l)); memset(rev_r, 0, sizeof(rev_r));
+            /* Clear effect buffers over successive audio blocks, not in one
+               long interrupt-sized memset. The effect path stays bypassed
+               until every old sample has been cleared. */
+            fx_clear_active = 1;
+            fx_clear_pos = 0;
             dly_lp_l = 0.0f; dly_lp_r = 0.0f;
         } else if (tp == 1) {
             if (trk == 4) trigger_drum((uint8_t)((nt - 53) % 6), (uint8_t)((nt - 53) % 27));
@@ -557,6 +650,18 @@ void audio(int32_t *out, int frames) {
                 if (voices[i].active && voices[i].track == trk && voices[i].note == nt && voices[i].stage != E_REL) voices[i].stage = E_REL;
             }
         }
+    }
+
+    if (fx_clear_active) {
+        uint32_t end = fx_clear_pos + 128u;
+        if (end > DLY_LEN) end = DLY_LEN;
+        for (uint32_t i = fx_clear_pos; i < end; i++) {
+            dly_l[i] = 0;
+            dly_r[i] = 0;
+            if (i < REV_LEN) { rev_l[i] = 0; rev_r[i] = 0; }
+        }
+        fx_clear_pos = end;
+        if (fx_clear_pos >= DLY_LEN) { fx_clear_active = 0; fx_clear_pos = 0; }
     }
 
     float lfo_hz = 0.25f + (float)track_patches[0].lfo_rate * 0.11f;
@@ -692,24 +797,31 @@ void audio(int32_t *out, int frames) {
         chor_w = (chor_w + 1) & (CHOR_LEN - 1);
         mix_l += cl * chor_mix; mix_r += cr * chor_mix;
 
-        int rd = dly_w - dly_samp; if (rd < 0) rd += DLY_LEN;
-        float dl = (float)dly_l[rd] * (1.0f / 32767.0f), dr = (float)dly_r[rd] * (1.0f / 32767.0f);
-        dly_lp_l += 0.35f * (dl - dly_lp_l); dly_lp_r += 0.35f * (dr - dly_lp_r);
-        float w_l = mix_l + dly_lp_r * dly_fb, w_r = (mix_r * 0.5f) + dly_lp_l * dly_fb;
-        if (w_l > 1.0f) w_l = 1.0f; else if (w_l < -1.0f) w_l = -1.0f;
-        if (w_r > 1.0f) w_r = 1.0f; else if (w_r < -1.0f) w_r = -1.0f;
-        dly_l[dly_w] = (int16_t)(w_l * 32767.0f); dly_r[dly_w] = (int16_t)(w_r * 32767.0f);
-        dly_w++; if (dly_w >= DLY_LEN) dly_w = 0;
-        mix_l += dl * dly_mix; mix_r += dr * dly_mix;
+        if (fx_clear_active) {
+            dly_l[dly_w] = 0; dly_r[dly_w] = 0;
+            dly_w++; if (dly_w >= DLY_LEN) dly_w = 0;
+            rev_l[rev_w] = 0; rev_r[rev_w] = 0;
+            rev_w = (rev_w + 1) & (REV_LEN - 1);
+        } else {
+            int rd = dly_w - dly_samp; if (rd < 0) rd += DLY_LEN;
+            float dl = (float)dly_l[rd] * (1.0f / 32767.0f), dr = (float)dly_r[rd] * (1.0f / 32767.0f);
+            dly_lp_l += 0.35f * (dl - dly_lp_l); dly_lp_r += 0.35f * (dr - dly_lp_r);
+            float w_l = mix_l + dly_lp_r * dly_fb, w_r = (mix_r * 0.5f) + dly_lp_l * dly_fb;
+            if (w_l > 1.0f) w_l = 1.0f; else if (w_l < -1.0f) w_l = -1.0f;
+            if (w_r > 1.0f) w_r = 1.0f; else if (w_r < -1.0f) w_r = -1.0f;
+            dly_l[dly_w] = (int16_t)(w_l * 32767.0f); dly_r[dly_w] = (int16_t)(w_r * 32767.0f);
+            dly_w++; if (dly_w >= DLY_LEN) dly_w = 0;
+            mix_l += dl * dly_mix; mix_r += dr * dly_mix;
 
-        float rl = ((float)rev_l[(rev_w - 743) & (REV_LEN - 1)] + (float)rev_l[(rev_w - 1399) & (REV_LEN - 1)]) * (0.5f / 32767.0f);
-        float rr = ((float)rev_r[(rev_w - 911) & (REV_LEN - 1)] + (float)rev_r[(rev_w - 1613) & (REV_LEN - 1)]) * (0.5f / 32767.0f);
-        float rvl = mix_l + rr * 0.48f, rvr = mix_r + rl * 0.48f;
-        if (rvl > 1.0f) rvl = 1.0f; else if (rvl < -1.0f) rvl = -1.0f;
-        if (rvr > 1.0f) rvr = 1.0f; else if (rvr < -1.0f) rvr = -1.0f;
-        rev_l[rev_w] = (int16_t)(rvl * 32767.0f); rev_r[rev_w] = (int16_t)(rvr * 32767.0f);
-        rev_w = (rev_w + 1) & (REV_LEN - 1);
-        mix_l += rl * rev_mix; mix_r += rr * rev_mix;
+            float rl = ((float)rev_l[(rev_w - 743) & (REV_LEN - 1)] + (float)rev_l[(rev_w - 1399) & (REV_LEN - 1)]) * (0.5f / 32767.0f);
+            float rr = ((float)rev_r[(rev_w - 911) & (REV_LEN - 1)] + (float)rev_r[(rev_w - 1613) & (REV_LEN - 1)]) * (0.5f / 32767.0f);
+            float rvl = mix_l + rr * 0.48f, rvr = mix_r + rl * 0.48f;
+            if (rvl > 1.0f) rvl = 1.0f; else if (rvl < -1.0f) rvl = -1.0f;
+            if (rvr > 1.0f) rvr = 1.0f; else if (rvr < -1.0f) rvr = -1.0f;
+            rev_l[rev_w] = (int16_t)(rvl * 32767.0f); rev_r[rev_w] = (int16_t)(rvr * 32767.0f);
+            rev_w = (rev_w + 1) & (REV_LEN - 1);
+            mix_l += rl * rev_mix; mix_r += rr * rev_mix;
+        }
 
         mix_l = mix_l / (1.0f + 0.28f * fabsf(mix_l));
         mix_r = mix_r / (1.0f + 0.28f * fabsf(mix_r));
@@ -828,7 +940,8 @@ static uint32_t ripple_age = 99, last_key_act_tick = 0, prev_sel_mask = 0;
 static int slide_dir = 0, slide_step = 0;
 static int dirty_all = 1, dirty_body = 1;
 static uint32_t prev_hw_notes = 0, shown_btn_leds = 0xFFFFFFFFu, shown_note_leds = 0xFFFFFFFFu;
-static uint8_t key_ch_notes[27][4], key_ch_cnt[27];
+static uint8_t key_ch_notes[27][4], key_ch_cnt[27], key_ch_track[27];
+static uint8_t midi_note_tracks[16][128];
 static uint32_t last_scope_seq = 0, last_step_drawn = 99, loop_ticks = 0;
 static int arp_step = 0, arp_last_midi = -1;
 static uint8_t last_rnd_midi = 60, last_played_midi = 60;
@@ -935,12 +1048,15 @@ static void do_save_action(void) {
     if (save_type == 0) {
         int slot = clamp_i(save_slot, 0, MAX_SAVED_SONGS - 1);
         cur_song.track_preset[cur_track] = (uint8_t)cur_preset_idx;
-        saved_songs[slot] = cur_song; saved_song_used[slot] = 1;
+        saved_songs[slot] = cur_song;
+        saved_song_used[slot] = 1;
+        storage_error = (persist_song_slot(slot) != 0);
     } else {
         int slot = clamp_i(save_slot, 0, MAX_SAVED_PRESETS - 1);
         saved_presets[slot].p = track_patches[cur_track];
         strcpy(saved_presets[slot].name, "NER SND");
         saved_preset_used[slot] = 1;
+        storage_error = (persist_preset_bank() != 0);
     }
     dirty_body = 1;
 }
@@ -1464,6 +1580,7 @@ static void draw_screen(void) {
             for (int g = 0; g < 20; g++) fill(14 + g * 10, 92, 8, 8, (g < segs) ? th->flame1 : th->shade);
             draw_text_sz(10, 230, 114, save_type == 0 ? "שיר: 214B" : "פריסט: 28B",
                          save_type == 0 ? "SONG: 214B" : "PRST: 28B", th->acc3, 2);
+            if (storage_error) draw_text_sz(10, 230, 132, "שמירה נכשלה", "SAVE FAILED", th->flame2, 1);
 
             draw_knobs_dividers();
             draw_wick_ctrl(0, "סוג", "TYPE", save_type == 0 ? "שיר" : "פריסט", save_type == 0 ? "SONG" : "PRST", save_type ? 100 : 0);
@@ -1589,7 +1706,8 @@ static void update_keyboard_leds(void) {
         } else {
             if ((loop_ticks % 28u) == 0u) {
                 int c = (int)(rng_next() % 27u); idle_spark[c] = 10;
-                if (c > 0) idle_spark[c - 1] = 5; if (c < 26) idle_spark[c + 1] = 5;
+                if (c > 0) idle_spark[c - 1] = 5;
+                if (c < 26) idle_spark[c + 1] = 5;
             }
             for (int i = 0; i < 27; i++) {
                 if ((loop_ticks % 4u) == 0u && idle_spark[i] > 0) idle_spark[i]--;
@@ -1879,13 +1997,14 @@ void loop(void) {
                 int ch = (cur_track == 4) ? 0 : track_patches[cur_track].chord;
                 int cnt = (ch > 0 && ch < 5) ? chord_cnts[ch] : 1;
                 key_ch_cnt[i] = (uint8_t)cnt;
+                key_ch_track[i] = (uint8_t)cur_track;
                 for (int c = 0; c < cnt; c++) {
                     int mn = clamp_i(base + chord_offs[ch][c], 12, 119);
                     key_ch_notes[i][c] = (uint8_t)mn;
                     push_ev(1, (uint8_t)cur_track, (uint8_t)mn);
                 }
             } else {
-                for (int c = 0; c < key_ch_cnt[i]; c++) push_ev(0, (uint8_t)cur_track, key_ch_notes[i][c]);
+                for (int c = 0; c < key_ch_cnt[i]; c++) push_ev(0, key_ch_track[i], key_ch_notes[i][c]);
                 key_ch_cnt[i] = 0;
             }
         }
@@ -1894,10 +2013,23 @@ void loop(void) {
 
     uint32_t pkt;
     while (fm1_midi_take(&pkt)) {
-        uint32_t st = FM1_MIDI_STATUS(pkt) & 0xF0u;
+        uint32_t status = FM1_MIDI_STATUS(pkt);
+        uint32_t st = status & 0xF0u;
+        uint32_t channel = status & 0x0Fu;
         uint8_t d1 = (uint8_t)FM1_MIDI_DATA1(pkt), d2 = (uint8_t)FM1_MIDI_DATA2(pkt);
-        if (st == 0x90u && d2 > 0) { last_key_act_tick = loop_ticks; last_played_midi = d1; push_ev(1, (uint8_t)cur_track, d1); }
-        else if (st == 0x80u || (st == 0x90u && d2 == 0)) push_ev(0, (uint8_t)cur_track, d1);
+        if (st == 0x90u && d2 > 0) {
+            if (cur_track >= 0 && cur_track < NUM_TRACKS)
+                midi_note_tracks[channel][d1] |= (uint8_t)(1u << cur_track);
+            last_key_act_tick = loop_ticks; last_played_midi = d1;
+            push_ev(1, (uint8_t)cur_track, d1);
+        } else if (st == 0x80u || (st == 0x90u && d2 == 0)) {
+            uint8_t tracks = midi_note_tracks[channel][d1];
+            if (tracks) {
+                for (uint8_t t = 0; t < NUM_TRACKS; t++)
+                    if (tracks & (uint8_t)(1u << t)) push_ev(0, t, d1);
+                midi_note_tracks[channel][d1] = 0;
+            } else push_ev(0, (uint8_t)cur_track, d1);
+        }
     }
 
     if (arp_mode > 0 && (loop_ticks % (uint32_t)(2800 / arp_bpm + 4) == 0u)) {
