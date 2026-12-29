@@ -1208,11 +1208,18 @@ static void draw_boot_screen(void) {
 
 static void draw_header_emblem(int bat) {
     const theme_t *th = T();
-    fill(8, 12, 6, 11, th->fg);
-    fill(10, 6, 2, 5, th->flame2);
-    fill(10, 8, 2, 3, th->flame1);
+    /* Keep the candle on the outside edge: left in Hebrew, right in English. */
+    int candle_x = (cur_lang == 0) ? 8 : 226;
+    int flame_x = candle_x + 2;
+    int bars_x = (cur_lang == 0) ? 18 : 214;
+
+    fill(candle_x, 12, 6, 11, th->fg);
+    fill(flame_x, 6, 2, 5, th->flame2);
+    fill(flame_x, 8, 2, 3, th->flame1);
     int bars = (bat == 4) ? 3 : ((bat < 0) ? 3 : clamp_i(bat + 1, 1, 3));
-    for (int i = 0; i < 3; i++) fill(18 + i * 3, 18, 2, 5, (i < bars) ? ((bat == 4) ? th->acc3 : th->acc1) : th->div);
+    for (int i = 0; i < 3; i++)
+        fill(bars_x + i * 3, 18, 2, 5,
+             (i < bars) ? ((bat == 4) ? th->acc3 : th->acc1) : th->div);
 }
 
 static void draw_scope_clean(int x, int y, int w, int h) {
