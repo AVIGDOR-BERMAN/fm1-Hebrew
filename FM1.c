@@ -266,28 +266,57 @@ static int clamp_i(int v, int lo, int hi) { if (v < lo) return lo; if (v > hi) r
 static void draw_knobs_dividers(void) {
     const theme_t *th = T();
     fill(0, 152, SCR_W, 1, th->div);
-    fill(10, 195, 220, 1, th->div);
-    fill(120, 158, 1, 76, th->div);
 }
 
 static void draw_wick_ctrl(int idx, const char *he, const char *en, const char *v_he, const char *v_en, int pct) {
     const theme_t *th = T();
-    int col = idx & 1, row = idx >> 1;
-    int bx = 6 + col * 118, by = 156 + row * 41;
-    fill(bx, by, 110, 37, th->bg);
-    draw_text_sz(bx + 2, bx + 108, by + 2, he, en, th->dim, 2);
-    draw_text_sz(bx + 2, bx + 108, by + 17, v_he, v_en, th->fg, 2);
+    int bx = idx * 60 + 2, by = 157;
+    fill(bx, by, 56, 56, th->bg);
+    draw_center_sz(bx + 28, by + 5, he, en, th->dim, 1);
+    draw_center_sz(bx + 28, by + 24, v_he, v_en, th->fg, 1);
 
     pct = clamp_i(pct, 0, 100);
-    int w_fill = (pct * 96) / 100;
-    fill(bx + 4, by + 33, 98, 1, th->div);
-    if (w_fill > 0) fill(bx + 4, by + 33, w_fill, 1, th->flame2);
-    fill(bx + 4 + w_fill, by + 32, 3, 3, th->flame1);
+    int w_fill = (pct * 46) / 100;
+    fill(bx + 5, by + 47, 46, 1, th->div);
+    if (w_fill > 0) fill(bx + 5, by + 47, w_fill, 1, th->flame2);
+    fill(bx + 5 + w_fill, by + 46, 3, 3, th->flame1);
 }
 
 static void draw_wk_pct(int idx, const char *he, const char *en, int v, int max_v) {
     char num[12]; int_to_str(v, num);
     draw_wick_ctrl(idx, he, en, num, num, (max_v > 0) ? ((v * 100) / max_v) : 0);
+}
+
+/* הודעה מרכזית שמציגה כל שינוי בהגדרה */
+static int change_popup_ticks = 0;
+static char change_desc_he[64], change_desc_en[64];
+static char change_name_he[48], change_name_en[48];
+static char change_value_he[32], change_value_en[32];
+
+static void show_setting_change(const char *desc_he, const char *desc_en,
+                                const char *name_he, const char *name_en,
+                                const char *value_he, const char *value_en) {
+    strcpy(change_desc_he, desc_he); strcpy(change_desc_en, desc_en);
+    strcpy(change_name_he, name_he); strcpy(change_name_en, name_en);
+    strcpy(change_value_he, value_he); strcpy(change_value_en, value_en);
+    change_popup_ticks = 120;
+}
+
+static void show_setting_change_num(const char *desc_he, const char *desc_en,
+                                    const char *name_he, const char *name_en, int value) {
+    char num[12]; int_to_str(value, num);
+    show_setting_change(desc_he, desc_en, name_he, name_en, num, num);
+}
+
+static void draw_setting_change_popup(void) {
+    if (change_popup_ticks <= 0) return;
+    const theme_t *th = T();
+    fill(8, 61, 224, 112, th->bg);
+    fill(8, 61, 224, 2, th->flame1);
+    fill(8, 171, 224, 1, th->div);
+    draw_center_sz(120, 76, change_desc_he, change_desc_en, th->dim, 1);
+    draw_center_sz(120, 105, change_name_he, change_name_en, th->flame1, 3);
+    draw_center_sz(120, 143, change_value_he, change_value_en, th->fg, 3);
 }
 
 /* ---------------- מבני נתונים: שיר Piano Roll ופריסטים ---------------- */
@@ -377,7 +406,7 @@ static int rev_w = 0;
 static uint8_t fx_clear_active = 0;
 static uint32_t fx_clear_pos = 0;
 
-static volatile int32_t scope_buf[112];
+static volatile int32_t scope_buf[120];
 static volatile uint32_t scope_seq = 0;
 static volatile int32_t live_env_stage = 0, live_lfo_vis = 0, live_rms = 0;
 static volatile int ui_cur_track = 0, ui_octave = 0;
@@ -832,9 +861,9 @@ void audio(int32_t *out, int frames) {
         out[2 * s] = (int32_t)(mix_l * (float)FM1_AUDIO_MAX);
         out[2 * s + 1] = (int32_t)(mix_r * (float)FM1_AUDIO_MAX);
 
-        if (cap_sc && (s & 1) == 0 && (s >> 1) < 112) {
-            int32_t sc = (int32_t)(mix_l * 32.0f);
-            if (sc > 15) sc = 15; else if (sc < -15) sc = -15;
+        if (cap_sc && (s & 1) == 0 && (s >> 1) < 120) {
+            int32_t sc = (int32_t)(mix_l * 64.0f);
+            if (sc > 31) sc = 31; else if (sc < -31) sc = -31;
             scope_buf[s >> 1] = sc;
         }
     }
@@ -954,7 +983,7 @@ static uint32_t rng_next(void) {
     return prng_state;
 }
 
-static void start_slide(int dir) { slide_dir = dir; slide_step = 4; dirty_all = 1; }
+static void start_slide(int dir) { (void)dir; slide_dir = 0; slide_step = 0; dirty_all = 1; }
 
 static const uint8_t scales[6][8] = {
     {0, 2, 3, 5, 7, 8, 10, 12}, {0, 2, 4, 5, 7, 9, 11, 12},
@@ -1190,13 +1219,12 @@ static void draw_scope_clean(int x, int y, int w, int h) {
     const theme_t *th = T();
     fill(x, y, w, h, th->bg);
     int cy = y + h / 2;
-    for (int gx = x + 6; gx < x + w - 4; gx += 16) fill(gx, cy, 2, 1, th->div);
-    int cols = (w - 8) / 2; if (cols > 108) cols = 108;
-    int lim = h / 2 - 3;
+    int cols = w / 2; if (cols > 120) cols = 120;
+    int lim = h / 2 - 2;
     for (int i = 0; i < cols; i++) {
         int yo = scope_buf[i];
         if (yo > lim) yo = lim; else if (yo < -lim) yo = -lim;
-        fill(x + 4 + i * 2, cy - yo, 2, 2, th->acc3);
+        fill(x + i * 2, cy - yo, 2, 2, th->acc3);
     }
 }
 
@@ -1250,21 +1278,6 @@ static void draw_screen(void) {
     const theme_t *th = T();
 
     if (cur_screen == SCR_BOOT) { draw_boot_screen(); return; }
-
-    if (slide_step > 0) {
-        int pos = (5 - slide_step) * 58;
-        if (pos > 236) pos = 236;
-        if (slide_dir == 1 || slide_dir == 2) {
-            int lx = (slide_dir == 1) ? (238 - pos) : pos;
-            fill(lx, 28, 3, 210, th->flame1);
-        } else {
-            int ly = (slide_dir == 3) ? (236 - pos) : (28 + (pos * 7) / 8);
-            fill(0, ly, 240, 3, th->flame1);
-        }
-        slide_step--;
-        if (slide_step == 0) dirty_all = 1;
-        return;
-    }
 
     if (dirty_all) {
         fill(0, 0, SCR_W, SCR_H, th->bg);
@@ -1338,23 +1351,27 @@ static void draw_screen(void) {
             draw_text_sz(124, 232, 198, wv_he[track_patches[cur_track].wave], wv_en[track_patches[cur_track].wave], th->flame1, 2);
             draw_center_sz(120, 218, "HOME: תצוגה הבאה", "HOME: NEXT VIEW", th->dim, 2);
         } else if (cur_screen == SCR_MIXER) {
-            draw_scope_clean(4, 29, 232, 42);
-            fill(8, 72, 224, 1, th->div);
+            draw_scope_clean(0, 29, 240, 60);
+            fill(8, 91, 224, 1, th->div);
             for (int t = 0; t < NUM_TRACKS; t++) {
                 int bx = 4 + t * 39, sel = (t == cur_track), muted = (cur_song.mute_mask >> t) & 1u;
-                if (t > 0) fill(bx - 1, 78, 1, 68, th->div);
+                if (t > 0) fill(bx - 1, 96, 1, 52, th->div);
                 char tn[4]; tn[0] = (t == 4) ? 'D' : 'T'; tn[1] = (char)('1' + t); tn[2] = 0;
-                if (sel) fill(bx + 15, 76, 6, 3, th->flame1);
-                draw_center_sz(bx + 18, 82, tn, tn, sel ? th->flame1 : th->dim, 2);
-                fill(bx + 17, 102, 2, 42, th->div);
-                int lv = (t == 4) ? 28 : ((track_patches[t].level * 34) / 100);
-                int cy = 140 - lv;
+                if (sel) fill(bx + 15, 95, 6, 2, th->flame1);
+                draw_center_sz(bx + 18, 99, tn, tn, sel ? th->flame1 : th->dim, 2);
+                fill(bx + 17, 119, 2, 25, th->div);
+                int lv = (t == 4) ? 20 : ((track_patches[t].level * 24) / 100);
+                int cy = 143 - lv;
                 if (!muted) fill(bx + 16, cy, 4, 144 - cy, sel ? th->flame2 : th->acc1);
                 fill(bx + 13, cy - 2, 10, 4, muted ? th->div : th->flame1);
             }
             draw_knobs_dividers();
             draw_wk_pct(0, "ערוץ", "TRK", cur_track + 1, 6);
-            draw_wk_pct(1, "קצב", "BPM", cur_song.bpm, 180);
+            {
+                char bpm_num[12]; int_to_str(cur_song.bpm, bpm_num);
+                int bpm_pct = clamp_i(((int)cur_song.bpm - 60) * 100 / 120, 0, 100);
+                draw_wick_ctrl(1, "קצב", "BPM", bpm_num, bpm_num, bpm_pct);
+            }
             draw_wk_pct(2, "חיתוך", "CUT", track_patches[cur_track].cutoff, 100);
             draw_wk_pct(3, "הד", "DLY", fx_dly_mix, 100);
         } else if (cur_screen == SCR_GLOSSARY) {
@@ -1598,7 +1615,6 @@ static void draw_screen(void) {
             static const char *dm_en[3] = {"OFF", "LOW", "MED"};
             draw_candle_body(34, 92, 34, 16);
             draw_dancing_flame(34, 84, 42, 0, 0, (int)loop_ticks);
-            fill(60, 36, 1, 108, th->div);
             if (glo_subpage == 0) {
                 draw_text_sz(68, 230, 40, "שפה וצבע", "LANG + COLOR", th->flame1, 2);
                 draw_text_sz(68, 230, 68, "6 צבעי אור", "6 LIGHT THEMES", th->fg, 2);
@@ -1646,6 +1662,7 @@ static void draw_screen(void) {
         }
     }
 
+    draw_setting_change_popup();
     dirty_all = 0; dirty_body = 0;
 }
 
@@ -1749,6 +1766,141 @@ static void update_keyboard_leds(void) {
     }
 }
 
+static void show_knob_change(int screen, int subpage, int k) {
+    patch_t *pt = &track_patches[cur_track];
+    static const char *wv_he[6] = {"סינוס", "משולש", "מסור", "ריבוע", "FM", "סופר"};
+    static const char *wv_en[6] = {"SINE", "TRI", "SAW", "SQR", "FM", "SUPER"};
+    static const char *fm_names[3] = {"LP", "BP", "HP"};
+    static const char *ch_he[5] = {"כבוי", "מג'ור", "מינור", "SUS4", "7TH"};
+    static const char *ch_en[5] = {"OFF", "MAJ", "MIN", "SUS4", "7TH"};
+    static const char *cl_he[6] = {"זהב", "תכלת", "סגול", "אש", "מגנטה", "נייבי"};
+    static const char *cl_en[6] = {"GOLD", "CYAN", "PURPLE", "FIRE", "MAGENTA", "NAVY"};
+    static const char *kp_he[4] = {"נקודה", "גל", "אוקטבה", "זנב"};
+    static const char *kp_en[4] = {"DOT", "WAVE", "OCTAVE", "TRAIL"};
+    static const char *ia_he[5] = {"כבוי", "ניצוץ", "סריקה", "פעימה", "אקראי"};
+    static const char *ia_en[5] = {"OFF", "SPARK", "SCAN", "PULSE", "RANDOM"};
+    static const char *dm_he[3] = {"כהה", "בינוני", "בהיר"};
+    static const char *dm_en[3] = {"DARK", "MID", "BRIGHT"};
+    static const char *md_he[3] = {"כבוי", "ארפג'יו", "רנדום"};
+    static const char *md_en[3] = {"OFF", "ARPEGGIO", "RANDOM"};
+    static const char *sc_he[6] = {"מינור", "מג'ור", "פנט'", "בלוז", "חיג'אז", "דורי"};
+    static const char *sc_en[6] = {"MINOR", "MAJOR", "PENTA", "BLUES", "HIJAZ", "DORIAN"};
+    static const char *lt_he[4] = {"כבוי", "גובה", "פילטר", "FM"};
+    static const char *lt_en[4] = {"OFF", "PITCH", "FILTER", "FM"};
+    static const char *lang_he[2] = {"עברית", "אנגלית"};
+    static const char *lang_en[2] = {"HEBREW", "ENGLISH"};
+    char label[24];
+
+    switch (screen) {
+    case SCR_LANG_PICK:
+        show_setting_change("שפת התצוגה שנבחרה", "SELECTED DISPLAY LANGUAGE", "שפה", "LANGUAGE", lang_he[cur_lang ? 1 : 0], lang_en[cur_lang ? 1 : 0]);
+        break;
+    case SCR_CANDLE:
+        if (k == 0) show_setting_change_num("בחירת ערוץ הנגינה", "SELECTS THE ACTIVE TRACK", "ערוץ", "TRACK", cur_track + 1);
+        else if (k == 1) show_setting_change("צורת הגל של הצליל", "SHAPE OF THE SOUND WAVE", "צורת גל", "WAVEFORM", wv_he[pt->wave], wv_en[pt->wave]);
+        else if (k == 2) show_setting_change_num("קובע את בהירות הצליל", "SETS THE SOUND BRIGHTNESS", "חיתוך פילטר", "FILTER CUTOFF", pt->cutoff);
+        else show_setting_change("ערכת הצבעים של המסך", "SCREEN COLOR PALETTE", "צבע", "COLOR", cl_he[cur_color], cl_en[cur_color]);
+        break;
+    case SCR_MIXER:
+        if (k == 0) show_setting_change_num("בחירת ערוץ לעריכה", "SELECTS THE ACTIVE TRACK", "ערוץ", "TRACK", cur_track + 1);
+        else if (k == 1) show_setting_change_num("קובע את מהירות השיר", "SETS THE SONG TEMPO", "קצב BPM", "TEMPO BPM", cur_song.bpm);
+        else if (k == 2) show_setting_change_num("קובע את בהירות הצליל", "SETS THE SOUND BRIGHTNESS", "חיתוך פילטר", "FILTER CUTOFF", pt->cutoff);
+        else show_setting_change_num("עוצמת ההד של הצליל", "SETS THE DELAY AMOUNT", "עוצמת הד", "DELAY MIX", fx_dly_mix);
+        break;
+    case SCR_EDIT:
+        if (subpage == 0) {
+            if (k == 0) show_setting_change("צורת הגל של הצליל", "SHAPE OF THE SOUND WAVE", "צורת גל", "WAVEFORM", wv_he[pt->wave], wv_en[pt->wave]);
+            else if (k == 1) show_setting_change_num("זמן ההחלקה בין תווים", "TIME TO SLIDE BETWEEN NOTES", "החלקה", "GLIDE", pt->glide);
+            else if (k == 2) show_setting_change_num("עוצמת הצליל של הערוץ", "OUTPUT LEVEL OF THE TRACK", "עוצמה", "LEVEL", pt->level);
+            else show_setting_change("יוצר שילוב פרמטרים חדש", "GENERATES A NEW SOUND", "צליל אקראי", "RANDOM SOUND", "נוצר", "CREATED");
+        } else if (subpage == 1) {
+            if (k == 0) show_setting_change_num("יחס התדר בין המפעיל לנושא", "RATIO BETWEEN FM OSCILLATORS", "יחס FM", "FM RATIO", (int[]){1,2,3,4,5,7}[pt->fm_ratio < 6 ? pt->fm_ratio : 1]);
+            else if (k == 1) show_setting_change_num("עומק אפנון התדר", "DEPTH OF FREQUENCY MODULATION", "עומק FM", "FM DEPTH", pt->fm_depth);
+            else if (k == 2) show_setting_change("סוג האקורד שמתווסף לצליל", "CHORD ADDED TO THE SOUND", "אקורד", "CHORD", ch_he[pt->chord], ch_en[pt->chord]);
+            else show_setting_change("יוצר שילוב פרמטרים חדש", "GENERATES A NEW SOUND", "צליל אקראי", "RANDOM SOUND", "נוצר", "CREATED");
+        } else {
+            if (k == 0) show_setting_change("סוג מסנן התדרים", "TYPE OF FREQUENCY FILTER", "סוג מסנן", "FILTER TYPE", fm_names[pt->flt_mode], fm_names[pt->flt_mode]);
+            else if (k == 1) show_setting_change_num("התדר שממנו המסנן פועל", "FREQUENCY WHERE FILTER ACTS", "חיתוך", "CUTOFF", pt->cutoff);
+            else if (k == 2) show_setting_change_num("הדגשת התדר סביב החיתוך", "RESONANCE AROUND CUTOFF", "תהודה", "RESONANCE", pt->res);
+            else show_setting_change_num("בחירת ערוץ הנגינה", "SELECTS THE ACTIVE TRACK", "ערוץ", "TRACK", cur_track + 1);
+        }
+        break;
+    case SCR_ENV:
+        if (k == 0) show_setting_change_num("משך העלייה לעוצמה מלאה", "TIME TO REACH FULL LEVEL", "כניסה", "ATTACK", pt->atk);
+        else if (k == 1) show_setting_change_num("משך הירידה לאחר הכניסה", "TIME AFTER THE ATTACK", "דעיכה", "DECAY", pt->dec);
+        else if (k == 2) show_setting_change_num("העוצמה שנשמרת בזמן הלחיצה", "LEVEL HELD WHILE KEY IS DOWN", "החזקה", "SUSTAIN", pt->sus);
+        else show_setting_change_num("משך דעיכת הצליל לאחר שחרור", "TIME SOUND FADES AFTER RELEASE", "שחרור", "RELEASE", pt->rel);
+        break;
+    case SCR_LFO:
+        if (k == 0) show_setting_change_num("מהירות התנועה המחזורית", "SPEED OF CYCLIC MODULATION", "מהירות LFO", "LFO RATE", pt->lfo_rate);
+        else if (k == 1) show_setting_change_num("עומק השינוי המחזורי", "DEPTH OF CYCLIC MODULATION", "עומק LFO", "LFO DEPTH", pt->lfo_depth);
+        else if (k == 2) show_setting_change("הפרמטר שעליו התנועה משפיעה", "PARAMETER AFFECTED BY LFO", "יעד LFO", "LFO TARGET", lt_he[pt->lfo_tgt], lt_en[pt->lfo_tgt]);
+        else show_setting_change_num("תדר החיתוך של המסנן", "FILTER CUTOFF FREQUENCY", "חיתוך", "CUTOFF", pt->cutoff);
+        break;
+    case SCR_FX:
+        if (k == 0) show_setting_change_num("עוצמת אפקט המקהלה", "AMOUNT OF CHORUS EFFECT", "קורוס", "CHORUS", fx_chorus);
+        else if (k == 1) show_setting_change_num("עוצמת ההד של הצליל", "SETS THE DELAY AMOUNT", "עוצמת הד", "DELAY MIX", fx_dly_mix);
+        else if (k == 2) show_setting_change_num("מספר החזרות של ההד", "NUMBER OF DELAY REPEATS", "משוב הד", "DELAY FEEDBACK", fx_dly_fb);
+        else show_setting_change_num("עוצמת אפקט החלל", "AMOUNT OF REVERB EFFECT", "ריוורב", "REVERB", fx_reverb);
+        break;
+    case SCR_SEQ:
+        if (subpage == 0) {
+            if (k == 0) show_setting_change_num("בחירת צעד ברצף", "SELECTS THE SEQUENCER STEP", "צעד", "STEP", seq_edit_step + 1);
+            else if (k == 1) { note_name((uint8_t)roll_cursor_note, label); show_setting_change("גובה התו בצעד הנבחר", "PITCH OF THE SELECTED STEP", "גובה תו", "NOTE PITCH", label, label); }
+            else if (k == 2) show_setting_change_num("משך התו בצעד הנבחר", "LENGTH OF THE SELECTED NOTE", "אורך תו", "NOTE LENGTH", step_len(cur_song.steps[cur_track][seq_edit_step]));
+            else show_setting_change_num("בחירת ערוץ ברצף", "SELECTS THE SEQUENCER TRACK", "ערוץ", "TRACK", cur_track + 1);
+        } else {
+            if (k == 0) show_setting_change_num("קובע את מהירות הרצף", "SETS THE SEQUENCER TEMPO", "קצב BPM", "TEMPO BPM", cur_song.bpm);
+            else if (k == 1) show_setting_change_num("מידת ההשהיה בין פעימות", "AMOUNT OF TIMING SWING", "סווינג", "SWING", cur_song.swing);
+            else if (k == 2) show_setting_change("יוצר רצף תווים אוטומטי", "GENERATES A NEW NOTE SEQUENCE", "יצירת רצף", "GENERATE SEQUENCE", "נוצר", "CREATED");
+            else show_setting_change("השתקה או הפעלה של הערוץ", "MUTES OR UNMUTES THE TRACK", "מצב ערוץ", "TRACK MUTE", ((cur_song.mute_mask >> cur_track) & 1u) ? "מושתק" : "פעיל", ((cur_song.mute_mask >> cur_track) & 1u) ? "MUTED" : "ACTIVE");
+        }
+        break;
+    case SCR_SAVE:
+        if (k == 0) show_setting_change("בחירת סוג הנתון לשמירה", "CHOOSES WHAT TO SAVE", "סוג שמירה", "SAVE TYPE", save_type ? "פריסט" : "שיר", save_type ? "PRESET" : "SONG");
+        else if (k == 1) show_setting_change_num("בחירת מקום השמירה", "SELECTS THE SAVE SLOT", "משבצת", "SAVE SLOT", save_slot + 1);
+        else if (k == 2) show_setting_change("שמירת הנתונים שנבחרו", "SAVES THE SELECTED DATA", "שמירה", "SAVE", "בוצע", "DONE");
+        else show_setting_change("טעינת הנתונים שנבחרו", "LOADS THE SELECTED DATA", "טעינה", "LOAD", "בוצע", "DONE");
+        break;
+    case SCR_GLO:
+        if (subpage == 0) {
+            if (k == 0) show_setting_change("שפת התצוגה שנבחרה", "SELECTED DISPLAY LANGUAGE", "שפה", "LANGUAGE", lang_he[cur_lang ? 1 : 0], lang_en[cur_lang ? 1 : 0]);
+            else if (k == 1) show_setting_change("ערכת הצבעים של המסך", "SCREEN COLOR PALETTE", "צבע", "COLOR", cl_he[cur_color], cl_en[cur_color]);
+            else show_setting_change("מעבר למסך מידע", "OPENING THE INFORMATION SCREEN", "מסך מידע", "INFO SCREEN", "נפתח", "OPENED");
+        } else {
+            if (k == 0) show_setting_change("אופן הדלקת נורות המקשים", "HOW KEY LIGHTS RESPOND", "תאורת מקשים", "KEY LIGHT MODE", kp_he[led_press_mode], kp_en[led_press_mode]);
+            else if (k == 1) show_setting_change("האנימציה בזמן חוסר פעילות", "ANIMATION WHEN IDLE", "אנימציית המתנה", "IDLE ANIMATION", ia_he[led_idle_anim], ia_en[led_idle_anim]);
+            else if (k == 2) show_setting_change("בהירות תאורת הרקע", "BACKGROUND LIGHT BRIGHTNESS", "בהירות רקע", "BACKGROUND DIM", dm_he[led_base_dim], dm_en[led_base_dim]);
+            else show_setting_change_num("עוצמת הצליל הכללית של הערוץ", "OVERALL TRACK OUTPUT LEVEL", "עוצמת ערוץ", "TRACK LEVEL", pt->level);
+        }
+        break;
+    case SCR_ARP:
+        if (k == 0) show_setting_change("צורת הנגינה האוטומטית", "AUTOMATIC PLAYING MODE", "מצב ארפג'יו", "ARPEGGIATOR MODE", md_he[arp_mode], md_en[arp_mode]);
+        else if (k == 1) show_setting_change("סולם התווים של הנגינה", "NOTE SCALE USED FOR PLAYBACK", "סולם", "SCALE", sc_he[cur_scale], sc_en[cur_scale]);
+        else if (k == 2) show_setting_change_num("מהירות הנגינה האוטומטית", "SPEED OF AUTOMATIC PLAYBACK", "קצב BPM", "TEMPO BPM", arp_bpm);
+        else show_setting_change("יוצר צליל חדש באקראי", "GENERATES A RANDOM SOUND", "צליל אקראי", "RANDOM SOUND", "נוצר", "CREATED");
+        break;
+    case SCR_GLOSSARY:
+        if (k == 1) show_setting_change("שפת התצוגה שנבחרה", "SELECTED DISPLAY LANGUAGE", "שפה", "LANGUAGE", lang_he[cur_lang ? 1 : 0], lang_en[cur_lang ? 1 : 0]);
+        else show_setting_change("הבחירה עודכנה", "SELECTION UPDATED", "בחירה", "SELECTION", "עודכן", "UPDATED");
+        break;
+    case SCR_GUIDE:
+        if (k == 0) show_setting_change_num("בחירת שיעור במדריך", "SELECTS A GUIDE LESSON", "שיעור", "LESSON", guide_page + 1);
+        else if (k == 1) show_setting_change("ניגון צליל ההדגמה", "PLAYS THE DEMONSTRATION SOUND", "הדגמה", "DEMO", "נוגן", "PLAYED");
+        else show_setting_change("המעבר בוצע", "SCREEN CHANGED", "מעבר מסך", "SCREEN CHANGE", "בוצע", "DONE");
+        break;
+    case SCR_QUIZ:
+        if (k == 1) show_setting_change_num("בחירת תשובה לחידון", "SELECTS A QUIZ ANSWER", "תשובה", "ANSWER", quiz_pick + 1);
+        else show_setting_change("פעולת החידון בוצעה", "QUIZ ACTION COMPLETED", "חידון", "QUIZ", "בוצע", "DONE");
+        break;
+    case SCR_ABOUT:
+        show_setting_change("הבחירה במסך עודכנה", "SCREEN SELECTION UPDATED", "בחירה", "SELECTION", "עודכן", "UPDATED");
+        break;
+    default:
+        break;
+    }
+}
+
 void loop(void) {
     ui_cur_track = cur_track;
     ui_octave = octave;
@@ -1772,17 +1924,28 @@ void loop(void) {
 
     int d_sel = fm1_enc_take(FM1_ENC_SELECT);
     if (d_sel != 0) {
-        if (cur_screen == SCR_LANG_PICK) { lang_cursor = !lang_cursor; cur_lang = lang_cursor; dirty_body = 1; }
-        else if (cur_screen == SCR_GUIDE) { guide_page = clamp_i(guide_page + d_sel, 0, 9); start_slide(d_sel > 0 ? 3 : 4); }
+        if (cur_screen == SCR_LANG_PICK) {
+            lang_cursor = !lang_cursor; cur_lang = lang_cursor; dirty_body = 1;
+            show_setting_change("שפת התצוגה שנבחרה", "SELECTED DISPLAY LANGUAGE", "שפה", "LANGUAGE",
+                                cur_lang ? "אנגלית" : "עברית", cur_lang ? "ENGLISH" : "HEBREW");
+        } else if (cur_screen == SCR_GUIDE) { guide_page = clamp_i(guide_page + d_sel, 0, 9); start_slide(d_sel > 0 ? 3 : 4); }
         else if (cur_screen == SCR_GLOSSARY) { gloss_idx = (gloss_idx + d_sel + 12) % 12; dirty_body = 1; }
         else if (cur_screen == SCR_QUIZ) { start_quiz_question(quiz_q + d_sel); }
-        else if (cur_screen == SCR_FX) { fx_dly_time = clamp_i(fx_dly_time + d_sel * 4, 5, 100); }
-        else { cur_track = (cur_track + d_sel + NUM_TRACKS) % NUM_TRACKS; dirty_body = 1; }
+        else if (cur_screen == SCR_FX) {
+            fx_dly_time = clamp_i(fx_dly_time + d_sel * 4, 5, 100);
+            show_setting_change_num("משך הזמן עד חזרת ההד", "TIME BEFORE THE DELAY REPEATS", "זמן הד", "DELAY TIME", fx_dly_time);
+        } else {
+            cur_track = (cur_track + d_sel + NUM_TRACKS) % NUM_TRACKS; dirty_body = 1;
+            show_setting_change_num("בחירת ערוץ הנגינה", "SELECTS THE ACTIVE TRACK", "ערוץ", "TRACK", cur_track + 1);
+        }
     }
 
     int d_alg = fm1_enc_take(FM1_ENC_ALGORITHM);
     if (d_alg != 0 && cur_screen == SCR_EDIT) {
         track_patches[cur_track].flt_mode = (uint8_t)((track_patches[cur_track].flt_mode + d_alg + 3) % 3);
+        show_setting_change("סוג מסנן התדרים", "TYPE OF FREQUENCY FILTER", "סוג מסנן", "FILTER TYPE",
+                            ((const char *[]) {"LP", "BP", "HP"})[track_patches[cur_track].flt_mode],
+                            ((const char *[]) {"LP", "BP", "HP"})[track_patches[cur_track].flt_mode]);
         dirty_body = 1;
     }
 
@@ -1792,6 +1955,7 @@ void loop(void) {
         if (saved_preset_used[cur_preset_idx]) {
             track_patches[cur_track] = saved_presets[cur_preset_idx].p;
             cur_song.track_preset[cur_track] = (uint8_t)cur_preset_idx;
+            show_setting_change_num("הפריסט שנבחר נטען לערוץ", "SELECTED PRESET LOADED TO TRACK", "פריסט", "PRESET", cur_preset_idx + 1);
             dirty_body = 1;
         }
     }
@@ -1799,6 +1963,10 @@ void loop(void) {
     for (int k = 0; k < 4; k++) {
         int d = fm1_enc_take(FM1_ENC_KNOB1 + k);
         if (d == 0) continue;
+        int change_screen = cur_screen;
+        int change_subpage = (cur_screen == SCR_EDIT) ? edit_subpage :
+                             ((cur_screen == SCR_SEQ) ? seq_subpage :
+                             ((cur_screen == SCR_GLO) ? glo_subpage : 0));
         patch_t *pt = &track_patches[cur_track];
         if (cur_screen == SCR_LANG_PICK) {
             lang_cursor = (k < 2) ? 0 : 1; cur_lang = lang_cursor; dirty_body = 1;
@@ -1922,6 +2090,7 @@ void loop(void) {
             if (k == 3) randomize_synth();
             dirty_body = 1;
         }
+        show_knob_change(change_screen, change_subpage, k);
     }
 
     uint32_t pressed = fm1_input_edges(0);
@@ -1948,8 +2117,14 @@ void loop(void) {
     if (pressed & BIT(BTN_SAVE)) { leave_quiz_if_needed(); cur_screen = SCR_SAVE; start_slide(2); }
     if (pressed & BIT(BTN_GLO))  { leave_quiz_if_needed(); if (cur_screen == SCR_GLO) { glo_subpage = !glo_subpage; start_slide(3); } else { cur_screen = SCR_GLO; start_slide(2); } }
     if (pressed & BIT(BTN_SEL))  { cur_track = (cur_track + 1) % NUM_TRACKS; dirty_body = 1; }
-    if (pressed & BIT(BTN_OCT_DN)) octave = clamp_i(octave - 1, -2, 2);
-    if (pressed & BIT(BTN_OCT_UP)) octave = clamp_i(octave + 1, -2, 2);
+    if (pressed & BIT(BTN_OCT_DN)) {
+        octave = clamp_i(octave - 1, -2, 2);
+        show_setting_change_num("הזזת גובה הנגינה באוקטבה", "TRANSPOSES PLAYING BY OCTAVES", "אוקטבה", "OCTAVE", octave);
+    }
+    if (pressed & BIT(BTN_OCT_UP)) {
+        octave = clamp_i(octave + 1, -2, 2);
+        show_setting_change_num("הזזת גובה הנגינה באוקטבה", "TRANSPOSES PLAYING BY OCTAVES", "אוקטבה", "OCTAVE", octave);
+    }
     if (pressed & BIT(BTN_ARP)) {
         leave_quiz_if_needed();
         if (cur_screen != SCR_ARP) { cur_screen = SCR_ARP; start_slide(2); }
@@ -2066,6 +2241,11 @@ void loop(void) {
 
     update_keyboard_leds();
 
+    if (change_popup_ticks > 0) {
+        change_popup_ticks--;
+        dirty_body = 1;
+    }
+
     if (slide_step > 0 || dirty_all || dirty_body) {
         draw_screen();
     } else if (cur_screen == SCR_CANDLE && (loop_ticks & 7u) == 0u) {
@@ -2075,7 +2255,7 @@ void loop(void) {
         dirty_body = 1; draw_screen();
     } else if (cur_screen == SCR_MIXER && scope_seq != last_scope_seq && (loop_ticks & 7u) == 0u) {
         last_scope_seq = scope_seq;
-        draw_scope_clean(4, 29, 232, 42);
+        draw_scope_clean(0, 29, 240, 60);
     } else if (cur_screen == SCR_EDIT && edit_subpage == 0 && scope_seq != last_scope_seq && (loop_ticks & 7u) == 0u) {
         last_scope_seq = scope_seq;
         draw_scope_clean(4, 29, 232, 46);
