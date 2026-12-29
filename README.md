@@ -1,1 +1,13 @@
-NER – GitHub Actions builder for M-VAVE FM-1\n\n1. Create a new GitHub repository.\n2. Upload the contents of this folder, keeping the .github/workflows/build-firmware.yml path.\n3. Push to the main branch, or open Actions and run 'Build M-VAVE FM-1 firmware' with Run workflow.\n4. Open the completed workflow run, scroll to Artifacts, and download NER-FM1-firmware.\n5. The ZIP contains NER.fwsc (the installable firmware package), NER.bin, SHA256SUMS and build-log.txt.\n\nThis uses the FM-1 Studio project's firmware/build.sh and its pinned platform/toolchain dependencies.\nThe GitHub build produces a package; it does not install it on the synthesizer.\nBack up the device and read the FM-1 Studio installation notes before flashing.\n
+NER – M-VAVE FM-1
+This repository builds the NER firmware from `FM1.c` for both targets supported by FM-1 Studio:
+Host simulator – runs the program on the GitHub Actions runner and produces screenshots, audio, and a run log.
+M-VAVE FM-1 – compiles and packages the installable `NER.fwsc` firmware and `NER.bin`.
+Build
+Open the Actions tab.
+Select Build M-VAVE FM-1 firmware.
+Choose Run workflow, or push a change to `FM1.c`.
+Download the NER-FM1-build artifact from the completed run.
+The artifact contains the firmware package, binary, checksums, build log, and—if the simulator stage completes—its screenshots, `sound.wav`, and run log.
+The workflow uses `actions/checkout@v5` and `actions/upload-artifact@v5`, together with the upstream FM-1 Studio `firmware/build.sh` builder.
+Installation
+The GitHub build creates firmware files; it does not install them on the synthesizer. Back up the device and follow the FM-1 Studio installation instructions before flashing. A successful simulator run and firmware compilation do not replace testing on the physical FM-1.
