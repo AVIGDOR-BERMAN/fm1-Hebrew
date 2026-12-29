@@ -265,21 +265,23 @@ static int clamp_i(int v, int lo, int hi) { if (v < lo) return lo; if (v > hi) r
 
 static void draw_knobs_dividers(void) {
     const theme_t *th = T();
-    fill(0, 179, SCR_W, 1, th->div);
+    /* Shared control dock: begin directly below the main content. */
+    fill(0, 151, SCR_W, 1, th->div);
 }
 
 static void draw_wick_ctrl(int idx, const char *he, const char *en, const char *v_he, const char *v_en, int pct) {
     const theme_t *th = T();
-    int bx = idx * 60 + 2, by = 184;
-    fill(bx, by, 56, 56, th->bg);
-    draw_center_sz(bx + 28, by + 5, he, en, th->dim, 1);
-    draw_center_sz(bx + 28, by + 24, v_he, v_en, th->fg, 1);
+    /* A taller bottom dock fills the lower screen consistently on every page. */
+    int bx = idx * 60 + 2, by = 156;
+    fill(bx, by, 56, SCR_H - by, th->bg);
+    draw_center_sz(bx + 28, by + 6, he, en, th->dim, 1);
+    draw_center_sz(bx + 28, by + 34, v_he, v_en, th->fg, 1);
 
     pct = clamp_i(pct, 0, 100);
     int w_fill = (pct * 46) / 100;
-    fill(bx + 5, by + 47, 46, 1, th->div);
-    if (w_fill > 0) fill(bx + 5, by + 47, w_fill, 1, th->flame2);
-    fill(bx + 5 + w_fill, by + 46, 3, 3, th->flame1);
+    fill(bx + 5, by + 75, 46, 1, th->div);
+    if (w_fill > 0) fill(bx + 5, by + 75, w_fill, 1, th->flame2);
+    fill(bx + 5 + w_fill, by + 74, 3, 3, th->flame1);
 }
 
 static void draw_wk_pct(int idx, const char *he, const char *en, int v, int max_v) {
