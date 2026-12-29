@@ -2250,7 +2250,9 @@ void loop(void) {
 
     if (change_popup_ticks > 0) {
         change_popup_ticks--;
-        dirty_body = 1;
+        /* Keep the popup on the LCD without repainting the entire screen.
+           Redraw the underlying page only once, when the popup expires. */
+        if (change_popup_ticks == 0) dirty_body = 1;
     }
 
     if (slide_step > 0 || dirty_all || dirty_body) {
