@@ -1,28 +1,33 @@
-
 name: Build M-VAVE FM-1 firmware
 
 on:
   push:
     paths:
       - 'FM1.c'
+      - 'README.md'
       - '.github/workflows/build-firmware.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ner-fm1-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
 
     steps:
-      - name: Check out your NER source
+      - name: Check out NER source
         uses: actions/checkout@v5
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git curl xz-utils python3 python3-pil libraqm0 libfribidi0 gcc libc6-dev zip
+          sudo apt-get install -y git curl tar xz-utils python3 python3-pil libraqm0 libfribidi0 gcc libc6-dev zip
 
       - name: Get FM-1 Studio build system
         run: |
@@ -30,24 +35,24 @@ jobs:
 
       - name: Package NER source project
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ner-project"
           cp FM1.c "$RUNNER_TEMP/ner-project/main.c"
           cd "$RUNNER_TEMP/ner-project"
           zip -q "$RUNNER_TEMP/NER.zip" main.c
+          test -s "$RUNNER_TEMP/NER.zip"
 
-      - name: Compile and package firmware
+      - name: Build simulator and device firmware
         run: |
+          set -euo pipefail
           cd "$RUNNER_TEMP/fm1studio"
           bash firmware/build.sh "$RUNNER_TEMP/NER.zip" "NER"
 
-      - name: Upload installable FM-1 firmware
+      - name: Upload simulator results and installable firmware
+        if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: NER-FM1-firmware
-          path: |
-            ${{ runner.temp }}/fm1studio/build/fwsc/NER/NER.fwsc
-            ${{ runner.temp }}/fm1studio/build/fwsc/NER/NER.bin
-            ${{ runner.temp }}/fm1studio/build/fwsc/NER/SHA256SUMS
-            ${{ runner.temp }}/fm1studio/build/fwsc/NER/build-log.txt
-          if-no-files-found: error
+          name: NER-FM1-build
+          path: ${{ runner.temp }}/fm1studio/build/fwsc/NER/
+          if-no-files-found: warn
           retention-days: 30
