@@ -1,3 +1,4 @@
+
 name: Build M-VAVE FM-1 firmware
 
 on:
@@ -50,9 +51,9 @@ jobs:
 
       - name: Upload simulator results and installable firmware
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: NER-FM1-build
-          path: ${{ runner.temp }}/fm1studio/build/fwsc/NER/
+          path: ${{ runner.temp }}/fm1studio/build/fwsc/ner/
           if-no-files-found: warn
           retention-days: 30
