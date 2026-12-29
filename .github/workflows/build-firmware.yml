@@ -1,9 +1,10 @@
+
 name: Build M-VAVE FM-1 firmware
 
 on:
   push:
     paths:
-      - 'NER_FM1.c'
+      - 'FM1.c'
       - '.github/workflows/build-firmware.yml'
   workflow_dispatch:
 
@@ -29,7 +30,7 @@ jobs:
       - name: Package NER source project
         run: |
           mkdir -p "$RUNNER_TEMP/ner-project"
-          cp NER_FM1.c "$RUNNER_TEMP/ner-project/main.c"
+          cp FM1.c "$RUNNER_TEMP/ner-project/main.c"
           cd "$RUNNER_TEMP/ner-project"
           zip -q "$RUNNER_TEMP/NER.zip" main.c
 
