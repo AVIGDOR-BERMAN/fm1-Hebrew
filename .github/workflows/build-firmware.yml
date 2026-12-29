@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ner-fm1-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -50,10 +50,9 @@ jobs:
           bash firmware/build.sh "$RUNNER_TEMP/NER.zip" "NER"
 
       - name: Upload simulator results and installable firmware
-        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: NER-FM1-build
           path: ${{ runner.temp }}/fm1studio/build/fwsc/ner/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
