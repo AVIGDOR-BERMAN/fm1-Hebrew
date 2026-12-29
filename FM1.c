@@ -799,19 +799,48 @@ void audio(int32_t *out, int frames) {
             dm->lfsr = (dm->lfsr >> 1) ^ (-(dm->lfsr & 1u) & 0xB400u);
             float noise = ((float)(dm->lfsr & 0xFFu) / 128.0f) - 1.0f, d_out = 0.0f;
             if (dm->kind == 0) {
-                dm->phase += (46.0f + 135.0f * dm->pitch_env) / (float)FM1_AUDIO_RATE;
-                d_out = lut_sin(dm->phase) * dm->env * 0.34f; dm->pitch_env *= 0.9965f; dm->env *= 0.9994f;
+                /* Kick: strong low sine with a fast downward pitch sweep. */
+                dm->phase += (42.0f + 165.0f * dm->pitch_env) / (float)FM1_AUDIO_RATE;
+                d_out = lut_sin(dm->phase) * dm->env * 0.52f;
+                dm->pitch_env *= 0.9925f;
+                dm->env *= 0.99915f;
             } else if (dm->kind == 1) {
-                dm->phase += 185.0f / (float)FM1_AUDIO_RATE;
-                d_out = (lut_sin(dm->phase) * 0.45f + noise * 0.7f) * dm->env * 0.25f; dm->env *= 0.9988f;
-            } else if (dm->kind == 2 || dm->kind == 3) {
-                dm->phase += 3400.0f / (float)FM1_AUDIO_RATE;
-                d_out = (noise * 0.7f + lut_sin(dm->phase * 1.41f) * 0.3f) * dm->env * 0.16f;
-                dm->env *= (dm->kind == 2) ? 0.9975f : 0.9993f;
-            } else if (dm->kind == 4) { d_out = noise * dm->env * 0.22f; dm->env *= 0.9987f; }
-            else {
-                dm->phase += (88.0f + 125.0f * dm->pitch_env) / (float)FM1_AUDIO_RATE;
-                d_out = lut_sin(dm->phase) * dm->env * 0.26f; dm->pitch_env *= 0.997f; dm->env *= 0.9991f;
+                /* Snare: sharp noise burst over a short low drum tone. */
+                dm->phase += 190.0f / (float)FM1_AUDIO_RATE;
+                d_out = (noise * 0.82f + lut_sin(dm->phase) * 0.38f) * dm->env * 0.42f;
+                dm->env *= 0.9974f;
+            } else if (dm->kind == 2) {
+                /* Closed hi-hat: bright metallic partials and a very short tail. */
+                dm->phase += 1.0f / (float)FM1_AUDIO_RATE;
+                d_out = (noise * 0.42f
+                       + lut_sin(dm->phase * 6100.0f) * 0.22f
+                       + lut_sin(dm->phase * 8170.0f) * 0.18f
+                       + lut_sin(dm->phase * 10300.0f) * 0.12f) * dm->env * 0.34f;
+                dm->env *= 0.9885f;
+            } else if (dm->kind == 3) {
+                /* Open hi-hat: same metallic character as the closed hat, longer decay. */
+                dm->phase += 1.0f / (float)FM1_AUDIO_RATE;
+                d_out = (noise * 0.48f
+                       + lut_sin(dm->phase * 6100.0f) * 0.20f
+                       + lut_sin(dm->phase * 8170.0f) * 0.17f
+                       + lut_sin(dm->phase * 10300.0f) * 0.13f) * dm->env * 0.34f;
+                dm->env *= 0.99935f;
+            } else if (dm->kind == 4) {
+                /* Hand clap: several short noise bursts in quick succession. */
+                dm->phase += 1.0f / (float)FM1_AUDIO_RATE;
+                {
+                    float t = dm->phase;
+                    float burst = ((t < 0.0045f) || (t > 0.010f && t < 0.014f)
+                                || (t > 0.020f && t < 0.024f) || (t > 0.030f && t < 0.034f)) ? 1.0f : 0.0f;
+                    d_out = noise * burst * dm->env * 0.48f;
+                }
+                dm->env *= 0.9970f;
+            } else {
+                /* Tom: rounded mid-low tone with a noticeable downward pitch bend. */
+                dm->phase += (92.0f + 155.0f * dm->pitch_env) / (float)FM1_AUDIO_RATE;
+                d_out = (lut_sin(dm->phase) * 0.82f + noise * 0.08f) * dm->env * 0.42f;
+                dm->pitch_env *= 0.9940f;
+                dm->env *= 0.9990f;
             }
             if (dm->fast_kill) dm->env -= 0.008f;
             if (dm->env < 0.002f) { dm->active = 0; dm->fast_kill = 0; }
@@ -1045,10 +1074,10 @@ static void randomize_synth(void) {
 static void gen_drum_pattern(void) {
     for (int s = 0; s < 16; s++) {
         uint8_t n = 0;
-        if ((s & 3) == 0 || ((s == 10 || s == 14) && (rng_next() % 3u == 0u))) n = 53;
-        else if (s == 4 || s == 12) n = (rng_next() % 4u == 0u) ? 60 : 55;
-        else if (s & 1) n = (rng_next() % 5u == 0u) ? 59 : 57;
-        else if (rng_next() % 4u == 0u) n = 57;
+        if ((s & 3) == 0 || ((s == 10 || s == 14) && (rng_next() % 3u == 0u))) n = 53; /* kick */
+        else if (s == 4 || s == 12) n = (rng_next() % 4u == 0u) ? 58 : 54; /* tom / snare */
+        else if (s & 1) n = (rng_next() % 4u == 0u) ? 56 : 55; /* open / closed hat */
+        else if (rng_next() % 4u == 0u) n = (rng_next() & 1u) ? 57 : 58; /* clap / tom */
         if (n) set_step(4, s, n, 1); else cur_song.steps[4][s].note = 0;
     }
     dirty_body = 1;
@@ -1342,10 +1371,16 @@ static void draw_screen(void) {
             draw_wick_ctrl(2, "תרגול", "TRY", "עבור", "OPEN", 50);
             draw_wick_ctrl(3, "סיום", "DONE", "לבית", "HOME", 100);
         } else if (cur_screen == SCR_CANDLE) {
-            fill(45, 30, 150, 156, th->bg);
-            draw_candle_body(120, 146, 38, 22);
+            /* Clear the complete content area so expired popups cannot leave
+               fragments at the sides of the candle screen. */
+            fill(0, 28, SCR_W, SCR_H - 28, th->bg);
+
+            /* Larger candle and a flame that remains clearly visible even
+               when the input level is quiet. */
+            draw_candle_body(120, 130, 58, 30);
             int sway = (scope_buf[0] / 3) + (live_lfo_vis / 25);
-            draw_dancing_flame(120, 138, live_rms, sway, track_patches[cur_track].wave, (int)loop_ticks);
+            int flame_amp = live_rms < 45 ? 45 : live_rms;
+            draw_dancing_flame(120, 128, flame_amp, sway, track_patches[cur_track].wave, (int)loop_ticks);
             fill(12, 192, 216, 1, th->div);
             fill(0, 195, SCR_W, 45, th->bg);
 
